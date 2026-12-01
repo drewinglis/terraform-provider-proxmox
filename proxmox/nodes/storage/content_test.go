@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,4 +116,49 @@ func TestDeleteDatastoreFile_NoTaskInResponse(t *testing.T) {
 
 	res := c.DeleteDatastoreFile(context.Background(), volid)
 	require.NoError(t, res.Err())
+}
+
+// A live PVE can't be made to drop connections on demand, so the server here hangs up on every request.
+func TestListDatastoreFiles_DoesNotRepeatTransportRetries(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+
+	client := newStorageTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			panic(err)
+		}
+
+		_ = conn.Close()
+	})
+
+	_, err := client.ListDatastoreFiles(t.Context(), nil)
+	require.Error(t, err)
+
+	// DoRequest's own attempts for a GET that fails in transport, and no more.
+	assert.Equal(t, int32(3), requests.Load())
+}
+
+func TestListDatastoreFiles_RetriesTransientStatus(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+
+	client := newStorageTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(596)
+
+			return
+		}
+
+		writeJSON(w, map[string]any{"data": []any{}})
+	})
+
+	files, err := client.ListDatastoreFiles(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, files)
+	assert.Equal(t, int32(2), requests.Load())
 }
