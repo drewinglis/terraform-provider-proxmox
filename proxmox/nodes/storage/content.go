@@ -86,13 +86,10 @@ func (c *Client) listContent(
 
 	err := retrygo.New(
 		retrygo.Context(ctx),
+		// DoRequest has already retried a request that failed in transport, so only PVE's own transient errors (such
+		// as a 596 while it's busy after an upload) are worth another round here.
 		retrygo.RetryIf(func(err error) bool {
-			var httpError *api.HTTPError
-			if errors.As(err, &httpError) && httpError.Code == http.StatusForbidden {
-				return false
-			}
-
-			return !errors.Is(err, api.ErrResourceDoesNotExist)
+			return retry.IsTransientAPIError(err) && !errors.Is(err, api.ErrResourceDoesNotExist)
 		}),
 		retrygo.LastErrorOnly(true),
 	).Do(
