@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -32,6 +33,12 @@ import (
 
 const (
 	basePathJSONAPI = "api2/json"
+
+	// The transport's timeouts match http.DefaultTransport's. Without them, a request to an endpoint that silently
+	// drops packets waits on the kernel's TCP connect timeout, about two minutes, for each attempt.
+	dialTimeout         = 30 * time.Second
+	dialKeepAlive       = 30 * time.Second
+	tlsHandshakeTimeout = 10 * time.Second
 )
 
 // Client is an interface for performing requests against the Proxmox API.
@@ -93,6 +100,11 @@ func NewConnection(endpoint string, insecure bool, minTLS string, extraHeaders m
 
 	var transport http.RoundTripper = &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   dialTimeout,
+			KeepAlive: dialKeepAlive,
+		}).DialContext,
+		TLSHandshakeTimeout: tlsHandshakeTimeout,
 		// pveproxy closes a keep-alive connection after 5 s idle. Dropping ours sooner keeps a request from being written
 		// to a connection the server is closing, which fails with a bare EOF that Go does not retry for a PUT or POST.
 		IdleConnTimeout: 3 * time.Second,
