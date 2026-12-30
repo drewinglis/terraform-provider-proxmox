@@ -56,7 +56,8 @@ func (c *Client) DeleteUserToken(ctx context.Context, userid string, id string) 
 	return nil
 }
 
-// GetUserToken retrieves a user token.
+// GetUserToken retrieves a user token. PVE only lets the user itself, or someone with User.Modify on it,
+// read a token directly, but also includes tokens in the user list, which Sys.Audit is enough to read.
 func (c *Client) GetUserToken(ctx context.Context, userid string, id string) (*UserTokenGetResponseData, error) {
 	resBody := &UserTokenGetResponseBody{}
 
@@ -64,6 +65,11 @@ func (c *Client) GetUserToken(ctx context.Context, userid string, id string) (*U
 	if err != nil {
 		if isNoSuchTokenErr(err) {
 			err = errors.Join(api.ErrResourceDoesNotExist, err)
+		}
+
+		var httpErr *api.HTTPError
+		if errors.As(err, &httpErr) && httpErr.Code == http.StatusForbidden {
+			return c.getUserTokenFromUserList(ctx, userid, id, err)
 		}
 
 		return nil, fmt.Errorf("error retrieving user token: %w", err)
@@ -74,6 +80,38 @@ func (c *Client) GetUserToken(ctx context.Context, userid string, id string) (*U
 	}
 
 	return resBody.Data, nil
+}
+
+// getUserTokenFromUserList looks a token up in the user list. PVE leaves out users the caller may not see, so
+// a missing user doesn't mean the token is gone: that returns forbiddenErr, the error from the direct read.
+func (c *Client) getUserTokenFromUserList(
+	ctx context.Context,
+	userid string,
+	id string,
+	forbiddenErr error,
+) (*UserTokenGetResponseData, error) {
+	resBody := &userTokensInUserListResponseBody{}
+
+	err := c.DoRequest(ctx, http.MethodGet, c.usersPath(), &userListRequestBody{Full: true}, resBody)
+	if err != nil {
+		return nil, fmt.Errorf("error retrieving user token: %w", errors.Join(forbiddenErr, err))
+	}
+
+	for _, user := range resBody.Data {
+		if user.ID != userid || user.Tokens == nil {
+			continue
+		}
+
+		for _, token := range user.Tokens {
+			if token.TokenID == id {
+				return &token.UserTokenGetResponseData, nil
+			}
+		}
+
+		return nil, fmt.Errorf("error retrieving user token: no token '%s' for user '%s': %w", id, userid, api.ErrResourceDoesNotExist)
+	}
+
+	return nil, fmt.Errorf("error retrieving user token: %w", forbiddenErr)
 }
 
 // ListUserTokens retrieves a list of user tokens.

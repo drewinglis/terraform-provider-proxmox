@@ -56,3 +56,17 @@ type UserTokenListResponseData struct {
 
 	TokenID string `json:"tokenid"`
 }
+
+type userListRequestBody struct {
+	// Full includes each user's tokens.
+	Full types.CustomBool `url:"full,int"`
+}
+
+type userTokensInUserListResponseBody struct {
+	Data []*userTokensInUserListResponseData `json:"data,omitempty"`
+}
+
+type userTokensInUserListResponseData struct {
+	ID     string                       `json:"userid"`
+	Tokens []*UserTokenListResponseData `json:"tokens"`
+}
